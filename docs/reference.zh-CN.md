@@ -2,7 +2,7 @@
 
 [主指南](../README.zh-CN.md) · [English](reference.md)
 
-Dedicated-Seedbox V2.1.4 的命令选项、组件安装、调优数值、路径及恢复行为。日常操作请先阅读[主指南](../README.zh-CN.md)。
+Dedicated-Seedbox V2.1.5 的命令选项、组件安装、调优数值、路径及恢复行为。日常操作请先阅读[主指南](../README.zh-CN.md)。
 
 ---
 
@@ -11,6 +11,7 @@ Dedicated-Seedbox V2.1.4 的命令选项、组件安装、调优数值、路径�
 - [支持环境](#supported-environments)
 - [安装示例与旧版别名](#installation-examples)
 - [CLI 概览](#cli-overview)
+- [更新 seedboxctl](#update-seedboxctl)
 - [状态与监控](#status)
 - [日志查看](#logs)
 - [组件](#components)
@@ -115,13 +116,14 @@ bash <(wget -qO- https://raw.githubusercontent.com/jerry048/Dedicated-Seedbox/ma
 
 ```text
 seedboxctl --lang zh-CN install --profile {dedicated|shared} [OPTIONS]
-seedboxctl --lang zh-CN qbittorrent {add-user|install-self|upgrade|uninstall|status|logs} [OPTIONS]
-seedboxctl --lang zh-CN deluge {install|add-user|upgrade|uninstall|build-runtime|status|logs} [OPTIONS]
-seedboxctl --lang zh-CN autobrr {install|upgrade|uninstall|status|logs} [OPTIONS]
-seedboxctl --lang zh-CN autoremove-torrents {install|upgrade|uninstall|status|logs} [OPTIONS]
-seedboxctl --lang zh-CN vertex {install|upgrade|uninstall|status|logs} [OPTIONS]
-seedboxctl --lang zh-CN docker {install|uninstall|status|logs} [OPTIONS]
-seedboxctl --lang zh-CN tuning {apply|uninstall|status|logs} [OPTIONS]
+seedboxctl --lang zh-CN update
+seedboxctl --lang zh-CN qbittorrent {add-user|install-self|restart|upgrade|uninstall|status|logs} [OPTIONS]
+seedboxctl --lang zh-CN deluge {install|add-user|restart|upgrade|uninstall|build-runtime|status|logs} [OPTIONS]
+seedboxctl --lang zh-CN autobrr {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+seedboxctl --lang zh-CN autoremove-torrents {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+seedboxctl --lang zh-CN vertex {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+seedboxctl --lang zh-CN docker {install|restart|uninstall|status|logs} [OPTIONS]
+seedboxctl --lang zh-CN tuning {apply|restart|uninstall|status|logs} [OPTIONS]
 seedboxctl --lang zh-CN bbr {install|uninstall|status|logs} [OPTIONS]
 seedboxctl --lang zh-CN status [--json] [--check]
 seedboxctl --lang zh-CN logs COMPONENT [OPTIONS]
@@ -143,6 +145,21 @@ seedboxctl --lang zh-CN autoremove-torrents help
 seedboxctl --lang zh-CN vertex help
 seedboxctl --lang zh-CN docker help
 ```
+
+---
+
+<a id="update-seedboxctl"></a>
+
+## 更新 seedboxctl
+
+独享安装：
+
+```bash
+sudo seedboxctl --lang zh-CN update
+seedboxctl --lang zh-CN version
+```
+
+共享或无 root 安装请使用原安装账号运行 `~/.local/bin/seedboxctl --lang zh-CN update`。通过 `Install.sh` 部署的受管运行时从 V2.1.5 起支持自更新。Git 工作副本请通过 Git 更新。
 
 ---
 
@@ -273,14 +290,17 @@ sudo seedboxctl --lang zh-CN deluge add-user \
 
 别名：`--web-port`、`--rpc-port`、`--incoming-port`、`--cache-mib`；仅在 Deluge 专用命令中可用 `--libtorrent-version`。
 
-升级、状态、卸载：
+重启、升级、状态、卸载：
 
 ```bash
+sudo seedboxctl --lang zh-CN deluge restart --user delugeuser
 sudo seedboxctl --lang zh-CN deluge upgrade --user delugeuser
 sudo seedboxctl --lang zh-CN deluge upgrade --user delugeuser --deluge-version 2.2.0 --deluge-libtorrent-version 2.0.16
 sudo seedboxctl --lang zh-CN deluge status --user delugeuser --check
 sudo seedboxctl --lang zh-CN deluge uninstall --user delugeuser
 ```
+
+`restart` 会重启 `seedbox-deluged-delugeuser.service` 和 `seedbox-deluge-web-delugeuser.service`。systemd 根据 WebUI 对守护进程的依赖安排两者的顺序。
 
 Deluge 升级不指定版本时保留已记录的组合，现有 2.0.15 运行环境默认升级到 2.0.16。显式目标支持 1.3.15 → 2.2.0，以及 2.2.0 的 libtorrent 1.2.20/2.0.16 运行环境切换，并完整备份配置目录、检查种子加载。拒绝降级至 1.3.15；请先禁用第三方插件。设置转换及恢复说明见 [Deluge 升级指南](../Torrent%20Clients/Deluge/README.zh-CN.md#upgrade-and-uninstall)。
 
@@ -430,13 +450,22 @@ sudo seedboxctl --lang zh-CN qbittorrent upgrade \
   < /path/to/password.txt
 ```
 
-升级、状态、卸载：
+重启、升级、状态、卸载：
 
 ```bash
+sudo seedboxctl --lang zh-CN qbittorrent restart --user jerry048
 sudo seedboxctl --lang zh-CN qbittorrent upgrade --user jerry048
 sudo seedboxctl --lang zh-CN qbittorrent status --user jerry048
 sudo seedboxctl --lang zh-CN qbittorrent uninstall --user jerry048
 ```
+
+无 root 或共享安装请使用原安装账号运行：
+
+```bash
+~/.local/bin/seedboxctl --lang zh-CN qbittorrent restart
+```
+
+`restart` 使用记录中的模式（`system`、`user`、`screen` 或 `daemon`）。默认独享模式的 systemd 单元为 `seedbox-qbittorrent-jerry048.service`，无 root `user` 模式的单元为 `seedbox-qbittorrent.service`。无 root 的 `screen` 和 `daemon` 模式下，cron 使用的 `seedbox-qbittorrent-restart` 辅助脚本只会启动未运行的进程；完整重启请使用 `seedboxctl qbittorrent restart`。
 
 ### 主机调优
 
@@ -484,12 +513,15 @@ sudo seedboxctl --lang zh-CN tuning apply \
 /etc/systemd/system/seedbox-safe-tuning.service
 ```
 
-检查或移除：
+重新应用运行时调优、检查状态或卸载：
 
 ```bash
+sudo seedboxctl --lang zh-CN tuning restart
 sudo seedboxctl --lang zh-CN tuning status
 sudo seedboxctl --lang zh-CN tuning uninstall
 ```
+
+`restart` 使用现有运行时设置重新执行 `seedbox-safe-tuning.service` 一次性任务。重新生成配置或更改选项请使用 `tuning apply`。
 
 ### BBR 变体
 
@@ -533,6 +565,16 @@ sudo seedboxctl --lang zh-CN bbr uninstall --bbr-algo bbrx
 sudo seedboxctl --lang zh-CN bbr uninstall --bbr-algo bbrx_old
 ```
 
+BBR 属于内核配置，没有 `restart` 子命令。DKMS 变体在开机时从 `/etc/modules-load.d/90-seedbox-bbr.conf` 和 `/etc/sysctl.d/90-seedbox-bbr.conf` 加载模块和拥塞控制设置。
+
+无需重启即可重新应用已配置的 DKMS 变体：
+
+```bash
+sudo modprobe tcp_bbrx && sudo sysctl -p /etc/sysctl.d/90-seedbox-bbr.conf
+```
+
+按 `--bbr-algo` 选择对应模块：`tcp_bbrx`、`tcp_bbrx_old`、`tcp_bbrw`、`tcp_bbr_brutal` 或 `tcp_bbrw_brutal`。BBRv3 安装内核包并需要重启；使用 `seedboxctl --lang zh-CN bbr status` 检查。
+
 ### Docker
 
 ```bash
@@ -546,7 +588,10 @@ sudo seedboxctl --lang zh-CN docker install \
 | `--docker-source SOURCE`         | `official`（默认）或 `distro`。 |
 | `--allow-docker-package-removal` | 同意移除冲突软件包。            |
 
+重启、状态、卸载：
+
 ```bash
+sudo seedboxctl --lang zh-CN docker restart
 sudo seedboxctl --lang zh-CN docker status
 sudo seedboxctl --lang zh-CN docker uninstall
 sudo seedboxctl --lang zh-CN docker uninstall \
@@ -555,6 +600,8 @@ sudo seedboxctl --lang zh-CN docker uninstall \
 ```
 
 执行清理时，必须在任何停止、禁用或软件包变更**之前**传入 `--yes`。
+
+`restart` 会重启本机 `docker.service`，这可能中断正在运行的容器。只需重启 Vertex 时，请使用 `seedboxctl vertex restart`。
 
 ### Vertex
 
@@ -598,9 +645,10 @@ data:  /root/vertex
 port:  3000
 ```
 
-升级、状态、卸载：
+重启、升级、状态、卸载：
 
 ```bash
+sudo seedboxctl --lang zh-CN vertex restart
 sudo seedboxctl --lang zh-CN vertex upgrade
 sudo seedboxctl --lang zh-CN vertex status
 sudo seedboxctl --lang zh-CN vertex uninstall
@@ -609,9 +657,12 @@ sudo seedboxctl --lang zh-CN vertex uninstall \
   --yes
 ```
 
+`restart` 会在本机 Docker 引擎上验证并重启记录中的容器。默认容器名为 `vertex`；更换镜像请使用 `vertex upgrade`。
+
 使用安装时的同一个 `--vertex-name`：
 
 ```bash
+sudo seedboxctl --lang zh-CN vertex restart --vertex-name my-vertex
 sudo seedboxctl --lang zh-CN vertex status --vertex-name my-vertex
 sudo seedboxctl --lang zh-CN vertex upgrade --vertex-name my-vertex
 sudo seedboxctl --lang zh-CN vertex uninstall --vertex-name my-vertex
@@ -638,9 +689,10 @@ sudo seedboxctl --lang zh-CN autobrr install \
 | `--allow-unverified-downloads` | 审查后跳过校验。          |
 | `--force`                      | 重新生成完整配置。        |
 
-升级、状态、卸载：
+重启、升级、状态、卸载：
 
 ```bash
+sudo seedboxctl --lang zh-CN autobrr restart --user jerry048
 sudo seedboxctl --lang zh-CN autobrr upgrade --user jerry048
 sudo seedboxctl --lang zh-CN autobrr status --user jerry048
 sudo seedboxctl --lang zh-CN autobrr uninstall --user jerry048
@@ -649,6 +701,8 @@ sudo seedboxctl --lang zh-CN autobrr uninstall \
   --purge \
   --yes
 ```
+
+`restart` 会重启 `seedbox-autobrr-jerry048.service`。
 
 标准 GitHub Release 会解析并校验匹配的校验和文件。自定义 URL 需 `--autobrr-sha256`，或审查后显式 `--allow-unverified-downloads`。
 
@@ -674,9 +728,10 @@ sudo -e /home/jerry048/.config/autoremove-torrents/config.yml
 sudo systemctl enable --now seedbox-autoremove-torrents-jerry048.timer
 ```
 
-升级、状态、卸载：
+重启定时器、升级、检查状态或卸载：
 
 ```bash
+sudo seedboxctl --lang zh-CN autoremove-torrents restart --user jerry048
 sudo seedboxctl --lang zh-CN autoremove-torrents upgrade --user jerry048
 sudo seedboxctl --lang zh-CN autoremove-torrents status --user jerry048
 sudo seedboxctl --lang zh-CN autoremove-torrents uninstall --user jerry048
@@ -685,6 +740,8 @@ sudo seedboxctl --lang zh-CN autoremove-torrents uninstall \
   --purge \
   --yes
 ```
+
+`restart` 只会重启已处于活动状态的 `seedbox-autoremove-torrents-jerry048.timer`。未启动的定时器保持原状，正在执行的移除任务不会重启。若已到计划时间，活动定时器可能触发任务。配置修改会在下一次运行时读取。
 
 ---
 

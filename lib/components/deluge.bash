@@ -8,6 +8,7 @@ deluge::usage() {
 用法：
   seedboxctl deluge {install|add-user} --user USER [OPTIONS]
   seedboxctl deluge upgrade --user USER [OPTIONS]
+  seedboxctl deluge restart --user USER
   seedboxctl deluge uninstall --user USER [--purge] [--yes]
   seedboxctl deluge build-runtime [OPTIONS]
   seedboxctl deluge status [--user USER] [--json] [--check]
@@ -40,6 +41,7 @@ USAGE
 Usage:
   seedboxctl deluge {install|add-user} --user USER [OPTIONS]
   seedboxctl deluge upgrade --user USER [OPTIONS]
+  seedboxctl deluge restart --user USER
   seedboxctl deluge uninstall --user USER [--purge] [--yes]
   seedboxctl deluge build-runtime [OPTIONS]
   seedboxctl deluge status [--user USER] [--json] [--check]
@@ -630,6 +632,17 @@ deluge::install_steps() {
   deluge::print_success
 }
 
+deluge::restart_from_parsed() { deluge::managed_operation deluge::restart_steps; }
+deluge::restart_steps() {
+  deluge::identity || return $?
+  systemd::require || return $?
+  deluge::lock || return $?
+  deluge::read_state_for_user || return $?
+  # One systemd transaction orders both jobs using the WebUI's dependency.
+  runner::must deluge.restart "$(ui::tr '重启 Deluge 守护进程和 WebUI' 'Restart Deluge daemon and WebUI')" \
+    "${DE_UNIT}" systemd::restart "${DE_UNIT}" "${DE_WEB_UNIT}"
+}
+
 deluge::upgrade_from_parsed() { deluge::managed_operation deluge::upgrade_steps; }
 deluge::upgrade_steps() {
   deluge::require_root || return $?
@@ -711,6 +724,7 @@ deluge::cli() {
   case "${action}" in
     install | add-user) context=deluge-install ;;
     upgrade) context=deluge-upgrade ;;
+    restart) context=deluge-restart ;;
     uninstall) context=deluge-remove ;;
     build-runtime) context=deluge-build ;;
     status) context=deluge-status ;;
@@ -741,6 +755,7 @@ deluge::cli() {
   case "${action}" in
     install | add-user) deluge::install_from_parsed ;;
     upgrade) deluge::upgrade_from_parsed ;;
+    restart) deluge::restart_from_parsed ;;
     uninstall) deluge::uninstall_from_parsed ;;
     build-runtime)
       deluge::select_runtime || return $?

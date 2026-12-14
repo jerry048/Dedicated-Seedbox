@@ -16,13 +16,53 @@ _seedboxctl_entrypoint_dir() {
   cd -P -- "$(dirname -- "${source_path}")" && pwd -P
 }
 
-_seedboxctl_entrypoint() {
-  local script_dir
-  script_dir="$(_seedboxctl_entrypoint_dir)"
-  export SEEDBOX_ROOT="$(cd -- "${script_dir}/.." && pwd -P)"
+_seedboxctl_main() {
+  export SEEDBOX_ROOT="$1"
+  shift
   source "${SEEDBOX_ROOT}/lib/core/bootstrap.bash"
   trap '_seedbox_exit_rc=$?; ui::finish "${_seedbox_exit_rc}" || true; exit "${_seedbox_exit_rc}"' EXIT
   seedbox::bootstrap "$@"
 }
 
-_seedboxctl_entrypoint "$@"
+_seedboxctl_is_update() {
+  while (($#)); do
+    case "$1" in
+      --lang)
+        (($# > 1)) || return 1
+        shift
+        ;;
+      --lang=*) ;;
+      update) return 0 ;;
+      *) return 1 ;;
+    esac
+    shift
+  done
+  return 1
+}
+
+_seedboxctl_entrypoint() {
+  local script_dir root rc=0
+  script_dir="$(_seedboxctl_entrypoint_dir)"
+  root="$(cd -- "${script_dir}/.." && pwd -P)"
+  if [[ -e "${root}/.git" || ! -f "${root}/VERSION" ]]; then
+    _seedboxctl_main "${root}" "$@"
+    return $?
+  fi
+
+  # Lock the stable parent so another command cannot load part of a new runtime.
+  # flock holds the lock outside the command so daemons cannot inherit it.
+  local -a lock=(-s)
+  if _seedboxctl_is_update "$@"; then lock=(-x -n -E 75); fi
+  flock "${lock[@]}" -o "$(dirname -- "${root}")" env -u BASH_ENV -u ENV bash --noprofile --norc -c '
+    source "$1/bin/seedboxctl"
+    _seedboxctl_main "$@"
+  ' seedboxctl "${root}" "$@" || rc=$?
+  if ((rc == 75)) && _seedboxctl_is_update "$@"; then
+    printf '%s\n' "Another seedboxctl command or installer is using this runtime. Retry the update when it finishes." >&2
+  fi
+  return "${rc}"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  _seedboxctl_entrypoint "$@"
+fi

@@ -1,4 +1,4 @@
-# Dedicated-Seedbox V2.1.4
+# Dedicated-Seedbox V2.1.5
 
 [English](README.md) · [详细参考](docs/reference.zh-CN.md)
 
@@ -97,9 +97,23 @@ bash <(wget -qO- https://raw.githubusercontent.com/jerry048/Dedicated-Seedbox/ma
 
 ## 升级与卸载
 
-升级前备份重要配置。普通 qBittorrent 升级会保留现有设置及兼容的凭据，并保存配置快照以便恢复。
+### 更新 seedboxctl
+
+独享安装请运行 `sudo seedboxctl --lang zh-CN update`；无 root 安装请使用原安装账号运行 `~/.local/bin/seedboxctl --lang zh-CN update`，无需 sudo。
+
+受管运行时从 V2.1.5 起支持自更新。该命令只更新 seedboxctl 本身；应用升级请使用组件的 `upgrade` 命令。详见[运行时更新](docs/reference.zh-CN.md#update-seedboxctl)。
+
+### 重启 qBittorrent
+
+```bash
+sudo seedboxctl --lang zh-CN qbittorrent restart --user jerry048
+```
+
+无 root 安装请使用原安装账号运行 `~/.local/bin/seedboxctl --lang zh-CN qbittorrent restart`。其他支持 `restart` 的组件见 [CLI 概览](docs/reference.zh-CN.md#cli-overview)。
 
 ### 升级 qBittorrent
+
+升级前备份重要配置。普通 qBittorrent 升级会保留现有设置及兼容的凭据，并保存配置快照以便恢复。
 
 静态版本安装：
 

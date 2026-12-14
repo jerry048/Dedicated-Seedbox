@@ -66,11 +66,12 @@ args::options_for() {
     qb-remove | autobrr-remove | art-remove) printf '%s' 'user purge yes' ;;
     autobrr-install) printf '%s' 'user autobrr_port autobrr_url autobrr_sha256 allow_unverified_downloads force' ;;
     autobrr-upgrade) printf '%s' 'user autobrr_url autobrr_sha256 allow_unverified_downloads' ;;
-    art-upgrade) printf '%s' user ;;
+    qb-restart | autobrr-restart | art-restart | art-upgrade | deluge-restart) printf '%s' user ;;
     art-install) printf '%s' 'user enable_autoremove force' ;;
     vertex-install) printf '%s' 'vertex_name vertex_port vertex_data_dir vertex_image timezone host_network user password password_file password_stdin docker_source allow_docker_package_removal force' ;;
     vertex-upgrade) printf '%s' 'vertex_name vertex_image repair_data no_data_snapshot' ;;
     vertex-remove) printf '%s' 'vertex_name purge yes' ;;
+    vertex-restart) printf '%s' vertex_name ;;
     vertex-status) printf '%s' 'vertex_name json check' ;;
     docker-install) printf '%s' 'docker_source allow_docker_package_removal' ;;
     docker-remove) printf '%s' 'purge yes' ;;

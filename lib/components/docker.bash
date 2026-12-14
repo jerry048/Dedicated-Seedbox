@@ -12,6 +12,7 @@ docker::usage() {
     cat <<'USAGE'
 用法：
   seedboxctl docker install [--docker-source {official|distro}] [OPTIONS]
+  seedboxctl docker restart
   seedboxctl docker status [--json] [--check]
   seedboxctl docker logs [OPTIONS]
   seedboxctl docker uninstall [--purge] [--yes]
@@ -29,6 +30,7 @@ USAGE
     cat <<'USAGE'
 Usage:
   seedboxctl docker install [--docker-source {official|distro}] [OPTIONS]
+  seedboxctl docker restart
   seedboxctl docker status [--json] [--check]
   seedboxctl docker logs [OPTIONS]
   seedboxctl docker uninstall [--purge] [--yes]
@@ -54,6 +56,16 @@ docker::cli() {
       }
       log::init docker-install
       docker::install_from_parsed
+      ;;
+    restart)
+      args::parse_for none "$@" || return $?
+      args::has help && {
+        docker::usage
+        return 0
+      }
+      detect::assert_root || return $?
+      log::init docker-restart || return $?
+      runner::must docker.restart "$(ui::tr '重启本机 Docker 引擎' 'Restart the local Docker Engine')" docker.service systemd::restart docker.service
       ;;
     status)
       args::parse_for status "$@" || return $?

@@ -22,8 +22,17 @@ systemd::enable_now() {
 }
 
 systemd::restart() {
-  local unit="$1"
-  systemctl restart "${unit}"
+  systemctl restart "$@"
+}
+
+systemd::require_recorded_unit() {
+  local component="$1" id="$2" field="$3" unit="$4" path
+  path="$(state::path "${component}" "${id}")" || return $?
+  if ! fs::assert_privileged_path "${path}" || ! status::read_state "${path}" \
+    || [[ "${STATUS_STATE[${field}]:-}" != "${unit}" ]]; then
+    ui::error "$(ui::tr "找不到 ${unit} 的有效受管记录。" "No valid managed unit record found for ${unit}.")"
+    return 1
+  fi
 }
 
 systemd::stop_disable() {

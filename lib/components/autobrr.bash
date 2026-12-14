@@ -13,6 +13,7 @@ autobrr::usage() {
 用法：
   seedboxctl autobrr install --user USER [--autobrr-port PORT] [--autobrr-url URL] [--autobrr-sha256 SHA256] [OPTIONS]
   seedboxctl autobrr upgrade --user USER [--autobrr-url URL] [--autobrr-sha256 SHA256] [OPTIONS]
+  seedboxctl autobrr restart --user USER
   seedboxctl autobrr uninstall --user USER [--purge] [--yes]
   seedboxctl autobrr status [--user USER] [--json] [--check]
   seedboxctl autobrr logs [--user USER] [OPTIONS]
@@ -27,6 +28,7 @@ USAGE
 Usage:
   seedboxctl autobrr install --user USER [--autobrr-port PORT] [--autobrr-url URL] [--autobrr-sha256 SHA256] [OPTIONS]
   seedboxctl autobrr upgrade --user USER [--autobrr-url URL] [--autobrr-sha256 SHA256] [OPTIONS]
+  seedboxctl autobrr restart --user USER
   seedboxctl autobrr uninstall --user USER [--purge] [--yes]
   seedboxctl autobrr status [--user USER] [--json] [--check]
   seedboxctl autobrr logs [--user USER] [OPTIONS]
@@ -60,6 +62,15 @@ autobrr::cli() {
       }
       log::init autobrr-upgrade
       autobrr::upgrade_from_parsed
+      ;;
+    restart)
+      args::parse_for autobrr-restart "$@" || return $?
+      args::has help && {
+        autobrr::usage
+        return 0
+      }
+      log::init autobrr-restart || return $?
+      autobrr::restart_from_parsed
       ;;
     uninstall | remove)
       args::parse_for autobrr-remove "$@" || return $?
@@ -551,6 +562,16 @@ autobrr::read_state() {
   AB_URL="$(args::get autobrr_url)"
   AB_SHA256="$(args::get autobrr_sha256)"
   if args::has allow_unverified_downloads; then SEEDBOX_ALLOW_UNVERIFIED_DOWNLOADS=1; fi
+}
+
+autobrr::restart_from_parsed() {
+  detect::assert_root || return $?
+  local user unit
+  user="$(args::get user)"
+  validate::die_username "${user}" || return 2
+  unit="seedbox-autobrr-${user}.service"
+  systemd::require_recorded_unit autobrr "${user}" service "${unit}" || return $?
+  runner::must autobrr.restart "$(ui::tr '重启 autobrr' 'Restart autobrr')" "${unit}" systemd::restart "${unit}"
 }
 
 autobrr::upgrade_from_parsed() {

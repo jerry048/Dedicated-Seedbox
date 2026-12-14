@@ -11,6 +11,7 @@ tuning::usage() {
     cat <<'USAGE'
 用法：
   seedboxctl tuning apply [OPTIONS]
+  seedboxctl tuning restart
   seedboxctl tuning uninstall
   seedboxctl tuning status [--json] [--check]
   seedboxctl tuning logs [OPTIONS]
@@ -52,6 +53,7 @@ USAGE
     cat <<'USAGE'
 Usage:
   seedboxctl tuning apply [OPTIONS]
+  seedboxctl tuning restart
   seedboxctl tuning uninstall
   seedboxctl tuning status [--json] [--check]
   seedboxctl tuning logs [OPTIONS]
@@ -107,6 +109,18 @@ tuning::cli() {
       }
       log::init tuning-apply
       tuning::apply_safe_from_parsed
+      ;;
+    restart)
+      args::parse_for none "$@" || return $?
+      args::has help && {
+        tuning::usage
+        return 0
+      }
+      detect::assert_root || return $?
+      log::init tuning-restart || return $?
+      systemd::require_recorded_unit tuning safe service seedbox-safe-tuning.service || return $?
+      runner::must tuning.restart "$(ui::tr '重新应用运行时调优' 'Reapply runtime tuning')" \
+        seedbox-safe-tuning.service systemd::restart seedbox-safe-tuning.service
       ;;
     uninstall | remove)
       args::parse_for tuning-remove "$@" || return $?

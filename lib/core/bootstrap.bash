@@ -4,6 +4,8 @@ fi
 readonly SEEDBOX_CORE_BOOTSTRAP_SOURCED=1
 
 : "${SEEDBOX_ROOT:=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
+IFS= read -r SEEDBOX_VERSION <"${SEEDBOX_ROOT}/VERSION"
+readonly SEEDBOX_VERSION
 
 source "${SEEDBOX_ROOT}/lib/core/log.bash"
 source "${SEEDBOX_ROOT}/lib/core/args.bash"
@@ -35,25 +37,26 @@ unset _seedbox_profile
 
 source "${SEEDBOX_ROOT}/lib/core/status.bash"
 source "${SEEDBOX_ROOT}/lib/core/logs.bash"
+source "${SEEDBOX_ROOT}/lib/core/update.bash"
 
 seedbox::version() {
-  printf 'seedboxctl V2.1.4\n'
+  printf 'seedboxctl %s\n' "${SEEDBOX_VERSION}"
 }
 
 seedbox::usage() {
+  printf 'seedboxctl - Dedicated-Seedbox %s\n\n' "${SEEDBOX_VERSION}"
   if ui::zh; then
     cat <<'USAGE'
-seedboxctl - Dedicated-Seedbox V2.1.4
-
 用法：
   seedboxctl install --profile {dedicated|shared} [OPTIONS]
-  seedboxctl qbittorrent {add-user|install-self|upgrade|uninstall|status|logs} [OPTIONS]
-  seedboxctl deluge {install|add-user|upgrade|uninstall|build-runtime|status|logs} [OPTIONS]
-  seedboxctl autobrr {install|upgrade|uninstall|status|logs} [OPTIONS]
-  seedboxctl autoremove-torrents {install|upgrade|uninstall|status|logs} [OPTIONS]
-  seedboxctl vertex {install|upgrade|uninstall|status|logs} [OPTIONS]
-  seedboxctl docker {install|uninstall|status|logs} [OPTIONS]
-  seedboxctl tuning {apply|uninstall|status|logs} [OPTIONS]
+  seedboxctl update
+  seedboxctl qbittorrent {add-user|install-self|restart|upgrade|uninstall|status|logs} [OPTIONS]
+  seedboxctl deluge {install|add-user|restart|upgrade|uninstall|build-runtime|status|logs} [OPTIONS]
+  seedboxctl autobrr {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+  seedboxctl autoremove-torrents {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+  seedboxctl vertex {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+  seedboxctl docker {install|restart|uninstall|status|logs} [OPTIONS]
+  seedboxctl tuning {apply|restart|uninstall|status|logs} [OPTIONS]
   seedboxctl bbr {install|uninstall|status|logs} [OPTIONS]
   seedboxctl status [--json] [--check]
   seedboxctl logs COMPONENT [OPTIONS]
@@ -108,17 +111,16 @@ Deluge 1.3.15/1.1.14 仍为默认，属于已停止维护的旧版；详情见 d
 USAGE
   else
     cat <<'USAGE'
-seedboxctl - Dedicated-Seedbox V2.1.4
-
 Usage:
   seedboxctl install --profile {dedicated|shared} [OPTIONS]
-  seedboxctl qbittorrent {add-user|install-self|upgrade|uninstall|status|logs} [OPTIONS]
-  seedboxctl deluge {install|add-user|upgrade|uninstall|build-runtime|status|logs} [OPTIONS]
-  seedboxctl autobrr {install|upgrade|uninstall|status|logs} [OPTIONS]
-  seedboxctl autoremove-torrents {install|upgrade|uninstall|status|logs} [OPTIONS]
-  seedboxctl vertex {install|upgrade|uninstall|status|logs} [OPTIONS]
-  seedboxctl docker {install|uninstall|status|logs} [OPTIONS]
-  seedboxctl tuning {apply|uninstall|status|logs} [OPTIONS]
+  seedboxctl update
+  seedboxctl qbittorrent {add-user|install-self|restart|upgrade|uninstall|status|logs} [OPTIONS]
+  seedboxctl deluge {install|add-user|restart|upgrade|uninstall|build-runtime|status|logs} [OPTIONS]
+  seedboxctl autobrr {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+  seedboxctl autoremove-torrents {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+  seedboxctl vertex {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+  seedboxctl docker {install|restart|uninstall|status|logs} [OPTIONS]
+  seedboxctl tuning {apply|restart|uninstall|status|logs} [OPTIONS]
   seedboxctl bbr {install|uninstall|status|logs} [OPTIONS]
   seedboxctl status [--json] [--check]
   seedboxctl logs COMPONENT [OPTIONS]
@@ -283,6 +285,7 @@ seedbox::bootstrap() {
   [[ $# -gt 0 ]] && shift || true
   case "${cmd}" in
     install) seedbox::install "$@" ;;
+    update) update::cli "$@" ;;
     qbittorrent | qb) qbittorrent::cli "$@" ;;
     deluge) deluge::cli "$@" ;;
     autobrr)

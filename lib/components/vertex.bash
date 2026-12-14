@@ -24,6 +24,7 @@ vertex::usage() {
 用法：
   seedboxctl vertex install [--user NAME] [--password-stdin | --password-file FILE | --password PASSWORD] [OPTIONS]
   seedboxctl vertex upgrade [--vertex-name NAME] [--vertex-image IMAGE] [OPTIONS]
+  seedboxctl vertex restart [--vertex-name NAME]
   seedboxctl vertex uninstall [--vertex-name NAME] [--purge] [--yes]
   seedboxctl vertex status [--vertex-name NAME] [--json] [--check]
   seedboxctl vertex logs [--vertex-name NAME] [OPTIONS]
@@ -53,6 +54,7 @@ USAGE
 Usage:
   seedboxctl vertex install [--user NAME] [--password-stdin | --password-file FILE | --password PASSWORD] [OPTIONS]
   seedboxctl vertex upgrade [--vertex-name NAME] [--vertex-image IMAGE] [OPTIONS]
+  seedboxctl vertex restart [--vertex-name NAME]
   seedboxctl vertex uninstall [--vertex-name NAME] [--purge] [--yes]
   seedboxctl vertex status [--vertex-name NAME] [--json] [--check]
   seedboxctl vertex logs [--vertex-name NAME] [OPTIONS]
@@ -101,6 +103,16 @@ vertex::cli() {
       }
       log::init vertex-upgrade
       vertex::upgrade_from_parsed
+      ;;
+    restart)
+      args::parse_for vertex-restart "$@" || return $?
+      args::has help && {
+        vertex::usage
+        return 0
+      }
+      detect::assert_root || return $?
+      log::init vertex-restart || return $?
+      runner::must vertex.restart "$(ui::tr '重启 Vertex 容器' 'Restart the Vertex container')" "" vertex::restart_from_parsed
       ;;
     uninstall | remove)
       args::parse_for vertex-remove "$@" || return $?
@@ -686,7 +698,33 @@ installed_at=$(date '+%Y-%m-%dT%H:%M:%S%z')
 EOF_STATE
 }
 
-vertex::install_from_parsed() {
+vertex::managed_operation() {
+  detect::assert_root || return $?
+  local name path lock_fd rc=0
+  name="$(args::get vertex_name vertex)"
+  [[ "${name}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || {
+    ui::error "$(ui::tr "无效的 Vertex 容器名：${name}" "Invalid Vertex container name: ${name}")"
+    return 2
+  }
+  fs::assert_privileged_path "${SEEDBOX_STATE_DIR}" || return $?
+  path="$(state::path vertex "${name}")" || return $?
+  local lock="${path%.env}.lock"
+  fs::assert_privileged_path "${lock}" || return $?
+  [[ ! -e "${lock}" || -f "${lock}" ]] || return 1
+  exec {lock_fd}>>"${lock}" || return $?
+  # Keep restart from starting the old container while it is being replaced.
+  if flock -x -n "${lock_fd}"; then
+    "$@" || rc=$?
+  else
+    ui::error "$(ui::tr "另一个 Vertex 操作正在管理 ${name}。" "Another Vertex operation is managing ${name}.")"
+    rc=1
+  fi
+  exec {lock_fd}>&-
+  return "${rc}"
+}
+
+vertex::install_from_parsed() { vertex::managed_operation vertex::install_steps; }
+vertex::install_steps() {
   vertex::load_args || return $?
   ui::heading "$(ui::tr "正在安装 Vertex" "Installing Vertex")"
   ui::kv "$(ui::tr "镜像" "Image")" "${VERTEX_IMAGE}"
@@ -743,8 +781,23 @@ vertex::read_state() {
   fi
 }
 
-vertex::upgrade_from_parsed() {
-  detect::assert_root || return $?
+vertex::restart_from_parsed() { vertex::managed_operation vertex::restart_steps; }
+vertex::restart_steps() (
+  local name identity path
+  name="$(args::get vertex_name vertex)"
+  path="$(state::path vertex "${name}")" || return $?
+  fs::assert_privileged_path "${path}" || return $?
+  vertex::read_state || return $?
+  [[ "${VERTEX_NAME}" == "${name}" ]] || return 1
+  # Use the local engine for both identity verification and restart.
+  unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  identity="$(vertex::managed_id)" || return $?
+  docker restart "${identity}"
+)
+
+vertex::upgrade_from_parsed() { vertex::managed_operation vertex::upgrade_steps; }
+vertex::upgrade_steps() {
   vertex::read_state || return $?
   [[ "${VERTEX_NAME}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || return 2
   vertex::ensure_credentials_python || return $?
@@ -768,8 +821,8 @@ vertex::upgrade_from_parsed() {
   ui::success "$(ui::tr "Vertex 升级完成。" "Vertex upgrade completed.")"
 }
 
-vertex::uninstall_from_parsed() {
-  detect::assert_root || return $?
+vertex::uninstall_from_parsed() { vertex::managed_operation vertex::uninstall_steps; }
+vertex::uninstall_steps() {
   vertex::read_state || return $?
   [[ "${VERTEX_NAME}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ && "${VERTEX_NAME}" == "$(args::get vertex_name vertex)" ]] || {
     ui::error "Invalid Vertex uninstall state."

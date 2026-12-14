@@ -2,7 +2,7 @@
 
 [Main guide](../README.md) · [简体中文](reference.zh-CN.md)
 
-Command options, component setup, tuning values, paths, and recovery behavior for Dedicated-Seedbox V2.1.4. Start with the [main guide](../README.md) for routine work.
+Command options, component setup, tuning values, paths, and recovery behavior for Dedicated-Seedbox V2.1.5. Start with the [main guide](../README.md) for routine work.
 
 ---
 
@@ -11,6 +11,7 @@ Command options, component setup, tuning values, paths, and recovery behavior fo
 - [Supported environments](#supported-environments)
 - [Installation examples and legacy aliases](#installation-examples)
 - [CLI overview](#cli-overview)
+- [Update seedboxctl](#update-seedboxctl)
 - [Status and monitoring](#status)
 - [Log viewing](#logs)
 - [Components](#components)
@@ -109,13 +110,14 @@ Uppercase words are metavariables; `[...]` is optional and `{a|b}` means choose 
 
 ```text
 seedboxctl install --profile {dedicated|shared} [OPTIONS]
-seedboxctl qbittorrent {add-user|install-self|upgrade|uninstall|status|logs} [OPTIONS]
-seedboxctl deluge {install|add-user|upgrade|uninstall|build-runtime|status|logs} [OPTIONS]
-seedboxctl autobrr {install|upgrade|uninstall|status|logs} [OPTIONS]
-seedboxctl autoremove-torrents {install|upgrade|uninstall|status|logs} [OPTIONS]
-seedboxctl vertex {install|upgrade|uninstall|status|logs} [OPTIONS]
-seedboxctl docker {install|uninstall|status|logs} [OPTIONS]
-seedboxctl tuning {apply|uninstall|status|logs} [OPTIONS]
+seedboxctl update
+seedboxctl qbittorrent {add-user|install-self|restart|upgrade|uninstall|status|logs} [OPTIONS]
+seedboxctl deluge {install|add-user|restart|upgrade|uninstall|build-runtime|status|logs} [OPTIONS]
+seedboxctl autobrr {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+seedboxctl autoremove-torrents {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+seedboxctl vertex {install|restart|upgrade|uninstall|status|logs} [OPTIONS]
+seedboxctl docker {install|restart|uninstall|status|logs} [OPTIONS]
+seedboxctl tuning {apply|restart|uninstall|status|logs} [OPTIONS]
 seedboxctl bbr {install|uninstall|status|logs} [OPTIONS]
 seedboxctl status [--json] [--check]
 seedboxctl logs COMPONENT [OPTIONS]
@@ -137,6 +139,19 @@ seedboxctl autoremove-torrents help
 seedboxctl vertex help
 seedboxctl docker help
 ```
+
+---
+
+## Update seedboxctl
+
+For a dedicated install:
+
+```bash
+sudo seedboxctl update
+seedboxctl version
+```
+
+For a shared/rootless install, run `~/.local/bin/seedboxctl update` as the installing account. Managed runtimes deployed by `Install.sh` support self-updates starting with V2.1.5. Update a Git checkout with Git.
 
 ---
 
@@ -261,14 +276,17 @@ sudo seedboxctl deluge add-user \
 
 Aliases: `--web-port`, `--rpc-port`, `--incoming-port`, `--cache-mib`; `--libtorrent-version` on Deluge-only commands.
 
-Upgrade, status, uninstall:
+Restart, upgrade, status, uninstall:
 
 ```bash
+sudo seedboxctl deluge restart --user delugeuser
 sudo seedboxctl deluge upgrade --user delugeuser
 sudo seedboxctl deluge upgrade --user delugeuser --deluge-version 2.2.0 --deluge-libtorrent-version 2.0.16
 sudo seedboxctl deluge status --user delugeuser --check
 sudo seedboxctl deluge uninstall --user delugeuser
 ```
+
+`restart` restarts both `seedbox-deluged-delugeuser.service` and `seedbox-deluge-web-delugeuser.service`. systemd orders the two jobs using the WebUI's dependency on the daemon.
 
 Without version options, Deluge upgrade keeps the recorded pair, except existing 2.0.15 runtimes move to 2.0.16. Explicit targets support 1.3.15 → 2.2.0 and switching between 2.2.0's libtorrent 1.2.20/2.0.16 runtimes, with a full-profile backup and torrent-load checks. Downgrades to 1.3.15 are refused. Disable third-party plugins first; see the [Deluge upgrade guide](../Torrent%20Clients/Deluge/README.md#upgrade-and-uninstall) for settings conversion and recovery.
 
@@ -418,13 +436,22 @@ sudo seedboxctl qbittorrent upgrade \
   < /path/to/password.txt
 ```
 
-Upgrade, status, uninstall:
+Restart, upgrade, status, uninstall:
 
 ```bash
+sudo seedboxctl qbittorrent restart --user jerry048
 sudo seedboxctl qbittorrent upgrade --user jerry048
 sudo seedboxctl qbittorrent status --user jerry048
 sudo seedboxctl qbittorrent uninstall --user jerry048
 ```
+
+For rootless/shared installs, run this as the installing Unix account:
+
+```bash
+~/.local/bin/seedboxctl qbittorrent restart
+```
+
+`restart` uses the recorded mode (`system`, `user`, `screen`, or `daemon`). The systemd units are `seedbox-qbittorrent-jerry048.service` for the default dedicated mode and `seedbox-qbittorrent.service` for rootless `user` mode. In rootless `screen` and `daemon` modes, the `seedbox-qbittorrent-restart` helper used by cron only starts a missing process; use `seedboxctl qbittorrent restart` for a full restart.
 
 ### Host tuning
 
@@ -472,12 +499,15 @@ Managed drop-ins:
 /etc/systemd/system/seedbox-safe-tuning.service
 ```
 
-Check or remove:
+Reapply runtime tuning, check status, or uninstall:
 
 ```bash
+sudo seedboxctl tuning restart
 sudo seedboxctl tuning status
 sudo seedboxctl tuning uninstall
 ```
+
+`restart` reruns the `seedbox-safe-tuning.service` oneshot with the existing runtime defaults. Use `tuning apply` to regenerate the configuration or change its options.
 
 ### BBR variants
 
@@ -521,6 +551,16 @@ sudo seedboxctl bbr uninstall --bbr-algo bbrx
 sudo seedboxctl bbr uninstall --bbr-algo bbrx_old
 ```
 
+BBR is kernel configuration and has no `restart` subcommand. For DKMS variants, the module and congestion-control setting load at boot from `/etc/modules-load.d/90-seedbox-bbr.conf` and `/etc/sysctl.d/90-seedbox-bbr.conf`.
+
+To reapply the configured DKMS variant without rebooting:
+
+```bash
+sudo modprobe tcp_bbrx && sudo sysctl -p /etc/sysctl.d/90-seedbox-bbr.conf
+```
+
+Use the module matching `--bbr-algo`: `tcp_bbrx`, `tcp_bbrx_old`, `tcp_bbrw`, `tcp_bbr_brutal`, or `tcp_bbrw_brutal`. BBRv3 installs a kernel package and requires a reboot; check it with `seedboxctl bbr status`.
+
 ### Docker
 
 ```bash
@@ -534,7 +574,10 @@ sudo seedboxctl docker install \
 | `--docker-source SOURCE`         | `official` (default) or `distro`.         |
 | `--allow-docker-package-removal` | Consent to removing conflicting packages. |
 
+Restart, status, uninstall:
+
 ```bash
+sudo seedboxctl docker restart
 sudo seedboxctl docker status
 sudo seedboxctl docker uninstall
 sudo seedboxctl docker uninstall \
@@ -543,6 +586,8 @@ sudo seedboxctl docker uninstall \
 ```
 
 Purge requires `--yes` **before** any stop, disable, or package change.
+
+`restart` restarts the local `docker.service`. This can interrupt running containers. To restart just Vertex, use `seedboxctl vertex restart`.
 
 ### Vertex
 
@@ -586,9 +631,10 @@ data:  /root/vertex
 port:  3000
 ```
 
-Upgrade, status, uninstall:
+Restart, upgrade, status, uninstall:
 
 ```bash
+sudo seedboxctl vertex restart
 sudo seedboxctl vertex upgrade
 sudo seedboxctl vertex status
 sudo seedboxctl vertex uninstall
@@ -597,9 +643,12 @@ sudo seedboxctl vertex uninstall \
   --yes
 ```
 
+`restart` verifies and restarts the recorded container on the local Docker Engine. The default container name is `vertex`; use `vertex upgrade` to change the image.
+
 Pass the same `--vertex-name` used at install:
 
 ```bash
+sudo seedboxctl vertex restart --vertex-name my-vertex
 sudo seedboxctl vertex status --vertex-name my-vertex
 sudo seedboxctl vertex upgrade --vertex-name my-vertex
 sudo seedboxctl vertex uninstall --vertex-name my-vertex
@@ -626,9 +675,10 @@ sudo seedboxctl autobrr install \
 | `--allow-unverified-downloads` | Skip verification after review. |
 | `--force`                      | Regenerate the full config.     |
 
-Upgrade, status, uninstall:
+Restart, upgrade, status, uninstall:
 
 ```bash
+sudo seedboxctl autobrr restart --user jerry048
 sudo seedboxctl autobrr upgrade --user jerry048
 sudo seedboxctl autobrr status --user jerry048
 sudo seedboxctl autobrr uninstall --user jerry048
@@ -637,6 +687,8 @@ sudo seedboxctl autobrr uninstall \
   --purge \
   --yes
 ```
+
+`restart` restarts `seedbox-autobrr-jerry048.service`.
 
 Standard GitHub releases resolve and verify the matching checksums file. Custom URLs need `--autobrr-sha256` or, after review, explicit `--allow-unverified-downloads`.
 
@@ -662,9 +714,10 @@ sudo -e /home/jerry048/.config/autoremove-torrents/config.yml
 sudo systemctl enable --now seedbox-autoremove-torrents-jerry048.timer
 ```
 
-Upgrade, status, uninstall:
+Restart the schedule, upgrade, check status, or uninstall:
 
 ```bash
+sudo seedboxctl autoremove-torrents restart --user jerry048
 sudo seedboxctl autoremove-torrents upgrade --user jerry048
 sudo seedboxctl autoremove-torrents status --user jerry048
 sudo seedboxctl autoremove-torrents uninstall --user jerry048
@@ -673,6 +726,8 @@ sudo seedboxctl autoremove-torrents uninstall \
   --purge \
   --yes
 ```
+
+`restart` restarts `seedbox-autoremove-torrents-jerry048.timer` only if it is active. It leaves inactive timers alone and does not restart a running removal job. An active timer can trigger a job if the schedule is due. Config edits are read on the next run.
 
 ---
 

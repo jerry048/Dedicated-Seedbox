@@ -13,6 +13,7 @@ autoremove_torrents::usage() {
 用法：
   seedboxctl autoremove-torrents install --user USER [--enable-autoremove] [OPTIONS]
   seedboxctl autoremove-torrents upgrade --user USER
+  seedboxctl autoremove-torrents restart --user USER
   seedboxctl autoremove-torrents uninstall --user USER [--purge] [--yes]
   seedboxctl autoremove-torrents status [--user USER] [--json] [--check]
   seedboxctl autoremove-torrents logs [--user USER] [OPTIONS]
@@ -26,6 +27,7 @@ USAGE
 Usage:
   seedboxctl autoremove-torrents install --user USER [--enable-autoremove] [OPTIONS]
   seedboxctl autoremove-torrents upgrade --user USER
+  seedboxctl autoremove-torrents restart --user USER
   seedboxctl autoremove-torrents uninstall --user USER [--purge] [--yes]
   seedboxctl autoremove-torrents status [--user USER] [--json] [--check]
   seedboxctl autoremove-torrents logs [--user USER] [OPTIONS]
@@ -58,6 +60,15 @@ autoremove_torrents::cli() {
       }
       log::init autoremove-upgrade
       autoremove_torrents::upgrade_from_parsed
+      ;;
+    restart)
+      args::parse_for art-restart "$@" || return $?
+      args::has help && {
+        autoremove_torrents::usage
+        return 0
+      }
+      log::init autoremove-restart || return $?
+      autoremove_torrents::restart_from_parsed
       ;;
     uninstall | remove)
       args::parse_for art-remove "$@" || return $?
@@ -283,6 +294,18 @@ autoremove_torrents::read_state() {
   case "${ART_ENABLE_RUNTIME}" in yes | 1) ART_ENABLE_RUNTIME=yes ;; *) ART_ENABLE_RUNTIME=no ;; esac
   ART_HOME="$(user::home "${user}")" || return $?
   ART_CONFIG_DIR="$(dirname -- "${ART_CONFIG}")"
+}
+
+autoremove_torrents::restart_from_parsed() {
+  detect::assert_root || return $?
+  local user timer
+  user="$(args::get user)"
+  validate::die_username "${user}" || return 2
+  timer="seedbox-autoremove-torrents-${user}.timer"
+  systemd::require_recorded_unit autoremove-torrents "${user}" timer "${timer}" || return $?
+  # Never start an inactive timer or directly invoke the removal job.
+  runner::must art.restart "$(ui::tr '重启正在运行的自动移除定时器' 'Restart the autoremove timer if active')" \
+    "${timer}" systemctl try-restart "${timer}"
 }
 
 autoremove_torrents::upgrade_from_parsed() {

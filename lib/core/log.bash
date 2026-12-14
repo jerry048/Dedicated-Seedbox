@@ -531,7 +531,7 @@ ui::action_label() {
     ;;
   esac
   case "${component}" in autoremove) component=autoremove-torrents ;; tuning) component='主机调优' ;; esac
-  case "${verb}" in install) printf '安装 %s' "${component}" ;; upgrade) printf '升级 %s' "${component}" ;; uninstall) printf '卸载 %s' "${component}" ;; apply) printf '应用%s' "${component}" ;; *) printf '%s' "${action}" ;; esac
+  case "${verb}" in install) printf '安装 %s' "${component}" ;; restart) printf '重启 %s' "${component}" ;; upgrade) printf '升级 %s' "${component}" ;; uninstall) printf '卸载 %s' "${component}" ;; apply) printf '应用%s' "${component}" ;; *) printf '%s' "${action}" ;; esac
 }
 
 ui::pending() {

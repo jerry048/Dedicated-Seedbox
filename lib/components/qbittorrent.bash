@@ -40,6 +40,7 @@ qbittorrent::usage() {
 用法：
   seedboxctl qbittorrent add-user --user USER [OPTIONS]
   seedboxctl qbittorrent install-self [OPTIONS]
+  seedboxctl qbittorrent restart [--user USER]
   seedboxctl qbittorrent upgrade [--user USER] [OPTIONS]
   seedboxctl qbittorrent uninstall [--user USER] [--purge] [--yes]
   seedboxctl qbittorrent status [--user USER] [--json] [--check]
@@ -103,6 +104,7 @@ USAGE
 Usage:
   seedboxctl qbittorrent add-user --user USER [OPTIONS]
   seedboxctl qbittorrent install-self [OPTIONS]
+  seedboxctl qbittorrent restart [--user USER]
   seedboxctl qbittorrent upgrade [--user USER] [OPTIONS]
   seedboxctl qbittorrent uninstall [--user USER] [--purge] [--yes]
   seedboxctl qbittorrent status [--user USER] [--json] [--check]
@@ -191,6 +193,15 @@ qbittorrent::cli() {
       ARGS[rootless]=1
       log::init qbittorrent-install-self
       qbittorrent::install_from_parsed
+      ;;
+    restart)
+      args::parse_for qb-restart "$@" || return $?
+      args::has help && {
+        qbittorrent::usage
+        return 0
+      }
+      log::init qbittorrent-restart || return $?
+      qbittorrent::manage_instance restart qbittorrent::restart_steps
       ;;
     upgrade)
       args::parse_for qb-upgrade "$@" || return $?
@@ -1771,11 +1782,11 @@ qbittorrent::install_service() {
       ;;
     screen)
       qbittorrent::write_screen_launcher || return $?
-      user::run "${QB_USER}" screen -dmS "seedbox-qbittorrent-${QB_USER}" "${QB_BINARY}"
+      qbittorrent::start_instance
       ;;
     daemon)
       qbittorrent::write_daemon_launcher || return $?
-      user::run "${QB_USER}" env HOME="${QB_HOME}" XDG_CONFIG_HOME="${QB_HOME}/.config" XDG_DATA_HOME="${QB_HOME}/.local/share" XDG_CACHE_HOME="${QB_HOME}/.cache" "${QB_BINARY}" -d </dev/null >/dev/null 2>&1
+      qbittorrent::start_instance
       ;;
   esac
 }
@@ -1866,7 +1877,10 @@ qbittorrent::print_success() {
 qbittorrent::install_from_parsed() {
   qbittorrent::load_install_args || return $?
   QB_PASSWORD="$(secrets::read_password_from_args)" || return $?
+  qbittorrent::with_instance_lock "${QB_USER}" qbittorrent::install_steps
+}
 
+qbittorrent::install_steps() {
   ui::heading "Installing qBittorrent"
   ui::kv "Unix user" "${QB_USER}"
   ui::kv "WebUI user" "${QB_WEBUI_USERNAME}"
@@ -1943,13 +1957,63 @@ qbittorrent::default_user_for_command() {
   fi
 }
 
+qbittorrent::manage_instance() {
+  local action="$1" handler="$2" user
+  user="$(qbittorrent::default_user_for_command)" || return $?
+  [[ -n "${user}" ]] || {
+    ui::error "$(ui::tr "以 root 执行 ${action} 时必须指定 --user。" "--user is required when running ${action} as root.")"
+    return 2
+  }
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    validate::die_username "${user}" || return 2
+  elif [[ "${user}" != "$(id -un)" ]]; then
+    ui::error "$(ui::tr '无 root 模式只能管理当前 Unix 用户的 qBittorrent 实例。' "Rootless commands can only manage the current Unix user's qBittorrent instance.")"
+    return 2
+  fi
+  qbittorrent::with_instance_lock "${user}" "${handler}" "${user}"
+}
+
+qbittorrent::with_instance_lock() {
+  local user="$1" QB_MAINTENANCE_FD='' rc=0
+  shift
+  qbittorrent::lock_instance "${user}" && "$@" || rc=$?
+  if [[ -n "${QB_MAINTENANCE_FD}" ]]; then exec {QB_MAINTENANCE_FD}>&-; fi
+  return "${rc}"
+}
+
+qbittorrent::lock_instance() {
+  command -v flock >/dev/null 2>&1 || {
+    ui::error "$(ui::tr 'qBittorrent 维护操作需要 flock。' 'flock is required for qBittorrent maintenance.')"
+    return 1
+  }
+  local user="$1" lock
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    fs::assert_privileged_path "${SEEDBOX_STATE_DIR}" || return $?
+    lock="$(qbittorrent::state_path_for_user "${user}")" || return $?
+    lock="${lock%.env}.lock"
+    fs::assert_privileged_path "${lock}" || return $?
+  else
+    # The cron fallback takes a shared lock at this same path.
+    lock="${HOME}/.local/state/seedbox/qbittorrent-maintenance.lock"
+    fs::ensure_user_dir "${user}" "$(dirname -- "${lock}")" || return $?
+    fs::assert_no_symlink_components "${lock}" || return $?
+  fi
+  [[ ! -e "${lock}" || -f "${lock}" ]] || return 1
+  exec {QB_MAINTENANCE_FD}>>"${lock}" || return $?
+  flock -x -n "${QB_MAINTENANCE_FD}" || {
+    ui::error "$(ui::tr '另一个 qBittorrent 维护或重启操作正在执行。' 'Another qBittorrent maintenance/restart is active.')"
+    return 1
+  }
+}
+
 qbittorrent::process_pattern() {
   # pgrep/pkill take an extended regex: paths containing dots, brackets or
   # other regex characters must match literally, not a similarly named binary.
   local escaped
   [[ -n "${QB_BINARY}" ]] || return 1
   escaped="$(printf '%s' "${QB_BINARY}" | sed 's/[][\\.^$*+?(){}|]/\\&/g')" || return $?
-  printf '(^|[[:space:]])%s([[:space:]]|$)\n' "${escaped}"
+  # Match argv[0], rather than the screen supervisor or an unrelated argument.
+  printf '^%s([[:space:]]|$)\n' "${escaped}"
 }
 
 qbittorrent::wait_for_process_exit() {
@@ -1993,7 +2057,7 @@ qbittorrent::stop_instance() {
 qbittorrent::launch() (
   # The daemon/screen must not inherit and indefinitely retain the parent's lock.
   if [[ -n "${QB_MAINTENANCE_FD:-}" ]]; then exec {QB_MAINTENANCE_FD}>&-; fi
-  exec "$@"
+  "$@"
 )
 
 qbittorrent::start_instance() {
@@ -2008,15 +2072,69 @@ qbittorrent::start_instance() {
       if [[ "${QB_ROOTLESS}" == "1" ]]; then
         qbittorrent::launch env HOME="${QB_HOME}" XDG_CONFIG_HOME="${QB_HOME}/.config" XDG_DATA_HOME="${QB_HOME}/.local/share" XDG_CACHE_HOME="${QB_HOME}/.cache" screen -dmS seedbox-qbittorrent "${QB_BINARY}"
       else
-        user::run "${QB_USER}" screen -dmS "seedbox-qbittorrent-${QB_USER}" "${QB_BINARY}"
+        qbittorrent::launch user::run "${QB_USER}" screen -dmS "seedbox-qbittorrent-${QB_USER}" "${QB_BINARY}"
       fi
       ;;
     daemon)
       if [[ "${QB_ROOTLESS}" == "1" ]]; then
         qbittorrent::launch env HOME="${QB_HOME}" XDG_CONFIG_HOME="${QB_HOME}/.config" XDG_DATA_HOME="${QB_HOME}/.local/share" XDG_CACHE_HOME="${QB_HOME}/.cache" "${QB_BINARY}" -d </dev/null >/dev/null 2>&1
       else
-        user::run "${QB_USER}" env HOME="${QB_HOME}" XDG_CONFIG_HOME="${QB_HOME}/.config" XDG_DATA_HOME="${QB_HOME}/.local/share" XDG_CACHE_HOME="${QB_HOME}/.cache" "${QB_BINARY}" -d </dev/null >/dev/null 2>&1
+        qbittorrent::launch user::run "${QB_USER}" env HOME="${QB_HOME}" XDG_CONFIG_HOME="${QB_HOME}/.config" XDG_DATA_HOME="${QB_HOME}/.local/share" XDG_CACHE_HOME="${QB_HOME}/.cache" "${QB_BINARY}" -d </dev/null >/dev/null 2>&1
       fi
+      ;;
+  esac
+}
+
+qbittorrent::restart_steps() {
+  local user="$1" path expected_home rootless=0
+  path="$(qbittorrent::state_path_for_user "${user}")" || return $?
+  if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+    rootless=1
+    expected_home="${HOME}"
+  else
+    fs::assert_privileged_path "${path}" || return $?
+    expected_home="$(user::home "${user}")" || return $?
+  fi
+  if ! status::read_state "${path}" \
+    || [[ "${STATUS_STATE[component]:-}" != qbittorrent-instance || "${STATUS_STATE[user]:-}" != "${user}" ||
+      "${STATUS_STATE[rootless]:-}" != "${rootless}" || "${STATUS_STATE[home]:-}" != "${expected_home}" ]]; then
+    ui::error "$(ui::tr "找不到 ${user} 的有效 qBittorrent 实例记录。" "No valid managed qBittorrent instance found for ${user}.")"
+    return 1
+  fi
+  local QB_USER="${user}" QB_ROOTLESS="${rootless}" QB_HOME="${expected_home}"
+  local QB_UNIT="${STATUS_STATE[service]:-}" QB_SERVICE_MODE="${STATUS_STATE[service_mode]:-}" QB_BINARY="${STATUS_STATE[binary]:-}"
+  case "${QB_ROOTLESS}:${QB_SERVICE_MODE}:${QB_UNIT}" in
+    "0:system:seedbox-qbittorrent-${user}.service" | "1:user:${QB_ROOTLESS_UNIT}") ;;
+    0:screen: | 0:daemon: | 1:screen: | 1:daemon:)
+      if [[ "${QB_BINARY}" != /* || "${QB_BINARY}" == *[[:cntrl:]]* || ! -f "${QB_BINARY}" || ! -x "${QB_BINARY}" ]]; then
+        ui::error "$(ui::tr '记录中的 qBittorrent 可执行文件缺失或无效。' 'The recorded qBittorrent executable is missing or invalid.')"
+        return 1
+      fi
+      ;;
+    *)
+      ui::error "$(ui::tr 'qBittorrent 启动方式或服务名称无效。' 'Invalid recorded qBittorrent startup mode or unit.')"
+      return 1
+      ;;
+  esac
+  runner::must qb.restart "$(ui::tr "重启 ${user} 的 qBittorrent" "Restart qBittorrent for ${user}")" "${QB_UNIT}" qbittorrent::restart_instance
+}
+
+qbittorrent::restart_instance() {
+  if [[ "${QB_SERVICE_MODE}" == screen || "${QB_SERVICE_MODE}" == daemon ]]; then
+    qbittorrent::stop_previous_instance "${QB_SERVICE_MODE}" "${QB_UNIT}" "${QB_BINARY}" || return $?
+  fi
+  qbittorrent::start_instance || return $?
+  case "${QB_SERVICE_MODE}" in
+    system) systemd::is_active "${QB_UNIT}" ;;
+    user) systemctl --user is-active --quiet "${QB_UNIT}" ;;
+    screen | daemon)
+      local waited
+      for ((waited = 0; waited < 30; waited++)); do
+        qbittorrent::process_running && return 0
+        sleep 1
+      done
+      ui::error "$(ui::tr 'qBittorrent 未能启动。' 'qBittorrent did not start.')"
+      return 1
       ;;
   esac
 }
@@ -2141,19 +2259,6 @@ qbittorrent::restore_upgrade_config() {
 qbittorrent::maintenance_begin() {
   [[ "${QB_ROOTLESS}" == 1 ]] || return 0
   local mode="${1:-${QB_SERVICE_MODE}}"
-  command -v flock >/dev/null 2>&1 || {
-    ui::error "flock is required for safe rootless maintenance."
-    return 1
-  }
-  local lock="${QB_HOME}/.local/state/seedbox/qbittorrent-maintenance.lock"
-  fs::ensure_user_dir "${QB_USER}" "$(dirname -- "${lock}")" || return $?
-  fs::assert_no_symlink_components "${lock}" || return $?
-  [[ ! -e "${lock}" || -f "${lock}" ]] || return 1
-  exec {QB_MAINTENANCE_FD}>>"${lock}" || return $?
-  flock -x -n "${QB_MAINTENANCE_FD}" || {
-    ui::error "Another qBittorrent maintenance/restart is active."
-    return 1
-  }
   QB_RESTART_SCRIPT="${QB_RESTART_SCRIPT:-${QB_HOME}/.local/bin/seedbox-qbittorrent-restart}"
   if [[ "${mode}" == screen || "${mode}" == daemon ]]; then
     qbittorrent::write_rootless_restart_script "${mode}" || return $?
@@ -2175,26 +2280,14 @@ qbittorrent::maintenance_begin() {
 }
 
 qbittorrent::upgrade_from_parsed() {
-  local QB_MAINTENANCE=1 QB_MAINTENANCE_FD='' rc=0
-  qbittorrent::upgrade_steps || rc=$?
-  if [[ -n "${QB_MAINTENANCE_FD}" ]]; then exec {QB_MAINTENANCE_FD}>&-; fi
-  return "${rc}"
+  local QB_MAINTENANCE=1
+  qbittorrent::manage_instance upgrade qbittorrent::upgrade_steps
 }
 
 qbittorrent::upgrade_steps() {
-  local user old_binary old_version old_lib old_source old_mode old_unit old_cron=0 config_backup="" config_backup_ready=0
+  local user="$1" old_binary old_version old_lib old_source old_mode old_unit old_cron=0 config_backup="" config_backup_ready=0
   local distro_package_touched=0
   local QB_CONFIG_UPGRADE=1 QB_CONFIG_SOURCE_VERSION
-  user="$(qbittorrent::default_user_for_command)" || return $?
-  [[ -n "${user}" ]] || {
-    ui::error "--user is required when running upgrade as root."
-    return 2
-  }
-  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then validate::die_username "${user}" || return 2; fi
-  if [[ ${EUID:-$(id -u)} -ne 0 && "${user}" != "$(id -un)" ]]; then
-    ui::error "Rootless upgrade can only manage the current Unix user's qBittorrent instance."
-    return 2
-  fi
   qbittorrent::read_state_for_user "${user}" || return $?
   if [[ "${QB_ROOTLESS}" != "1" ]]; then
     detect::assert_root || return $?
@@ -2373,24 +2466,12 @@ qbittorrent::confirm_purge() {
 }
 
 qbittorrent::uninstall_from_parsed() {
-  local QB_MAINTENANCE=1 QB_MAINTENANCE_FD='' rc=0
-  qbittorrent::uninstall_steps || rc=$?
-  if [[ -n "${QB_MAINTENANCE_FD}" ]]; then exec {QB_MAINTENANCE_FD}>&-; fi
-  return "${rc}"
+  local QB_MAINTENANCE=1
+  qbittorrent::manage_instance uninstall qbittorrent::uninstall_steps
 }
 
 qbittorrent::uninstall_steps() {
-  local user path unit_path
-  user="$(qbittorrent::default_user_for_command)" || return $?
-  [[ -n "${user}" ]] || {
-    ui::error "--user is required when running uninstall as root."
-    return 2
-  }
-  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then validate::die_username "${user}" || return 2; fi
-  if [[ ${EUID:-$(id -u)} -ne 0 && "${user}" != "$(id -un)" ]]; then
-    ui::error "Rootless uninstall can only manage the current Unix user's qBittorrent instance."
-    return 2
-  fi
+  local user="$1" path unit_path
   qbittorrent::read_state_for_user "${user}" || return $?
   if [[ "${QB_ROOTLESS}" != "1" ]]; then
     detect::assert_root || return $?

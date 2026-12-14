@@ -402,6 +402,7 @@ default_release_prefix() {
 runtime_files() {
   cat <<'FILES'
 Install.sh
+VERSION
 bin/seedboxctl
 lib/components/autobrr.bash
 lib/components/autoremove_torrents.bash
@@ -450,6 +451,7 @@ lib/core/state.bash
 lib/core/storage.bash
 lib/core/status.bash
 lib/core/systemd.bash
+lib/core/update.bash
 lib/core/user.bash
 lib/core/validate.bash
 lib/profiles/dedicated.bash
@@ -622,7 +624,13 @@ runtime_raw_base() {
 }
 
 runtime_fetch() {
-  local url="$1" dest="$2" tmp dir local_path
+  local url="$1" dest="$2" transport="${3:-}" tmp dir local_path
+  local -a curl_args=() wget_args=()
+  if [[ "${transport}" == https ]]; then
+    [[ "${url}" == https://* ]] || return 1
+    curl_args=(-q --proto '=https' --proto-redir '=https')
+    wget_args=(--no-config --max-redirect=0 --timeout=30 --tries=3)
+  fi
   dir="$(dirname -- "${dest}")"
   install -d -m 0755 -- "${dir}" || return $?
   tmp="$(mktemp "${dir}/.runtime-download.XXXXXX")"
@@ -642,12 +650,12 @@ runtime_fetch() {
     rm -f -- "${tmp}"
     return 1
   elif command -v curl >/dev/null 2>&1; then
-    if ! curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "${tmp}" "${url}"; then
+    if ! curl "${curl_args[@]}" -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "${tmp}" "${url}"; then
       rm -f -- "${tmp}"
       return 1
     fi
   elif command -v wget >/dev/null 2>&1; then
-    if ! wget -qO "${tmp}" "${url}"; then
+    if ! wget "${wget_args[@]}" -qO "${tmp}" "${url}"; then
       rm -f -- "${tmp}"
       return 1
     fi
@@ -659,8 +667,25 @@ runtime_fetch() {
   mv -f -- "${tmp}" "${dest}"
 }
 
+download_runtime_tree() {
+  local base="$1" dest="$2" transport="${3:-}" file url mode
+  while IFS= read -r file; do
+    url="${base}/${file}"
+    if ! runtime_fetch "${url}" "${dest}/${file}" "${transport}"; then
+      warn "$(tr_msg "下载最小运行时失败：${url}" "Failed to download minimal runtime file: ${url}")"
+      return 1
+    fi
+    mode="$(runtime_install_mode "${file}")"
+    chmod "${mode}" -- "${dest}/${file}" || return $?
+  done < <(runtime_files)
+  runtime_tree_complete "${dest}" || {
+    warn "$(tr_msg '下载的最小运行时不完整。' 'Downloaded minimal runtime is incomplete.')"
+    return 1
+  }
+}
+
 download_minimal_runtime() {
-  local dest parent tmp base file url mode install_enabled
+  local dest parent tmp base install_enabled lock_fd
   install_enabled="${SEEDBOX_INSTALL_TREE:-1}"
   case "${install_enabled,,}" in
     0 | false | no | off)
@@ -673,25 +698,17 @@ download_minimal_runtime() {
   runtime_tree_owned "${dest}" || return $?
   parent="$(dirname -- "${dest}")"
   install -d -m 0755 -- "${parent}" || die "$(tr_msg "无法创建运行时目录父目录 ${parent}" "could not create runtime parent ${parent}")"
+  exec {lock_fd}<"${parent}" || return $?
+  flock -x "${lock_fd}" || return $?
 
   tmp="$(mktemp -d "${dest}.tmp.XXXXXX")" || return $?
 
   base="$(runtime_raw_base)"
   note "$(tr_msg "正在下载最小运行时：${base}" "Downloading minimal runtime: ${base}")"
-  while IFS= read -r file; do
-    url="${base}/${file}"
-    if ! runtime_fetch "${url}" "${tmp}/${file}"; then
-      runtime_cleanup_tmp "${tmp}" || true
-      die "$(tr_msg "下载最小运行时失败：${url}" "failed to download minimal runtime file: ${url}")"
-    fi
-    mode="$(runtime_install_mode "${file}")"
-    chmod "${mode}" "${tmp}/${file}" 2>/dev/null || true
-  done < <(runtime_files)
-
-  runtime_tree_complete "${tmp}" || {
+  if ! download_runtime_tree "${base}" "${tmp}"; then
     runtime_cleanup_tmp "${tmp}" || true
-    die "$(tr_msg '下载的最小运行时不完整。' 'downloaded minimal runtime is incomplete.')"
-  }
+    return 1
+  fi
 
   chmod 0755 -- "${tmp}" || return $?
   if ! activate_runtime_tree "${tmp}" "${dest}"; then
@@ -703,7 +720,7 @@ download_minimal_runtime() {
 }
 
 stage_release_tree() {
-  local src_dir="$1" dest install_enabled tmp parent
+  local src_dir="$1" dest install_enabled tmp parent lock_fd
   install_enabled="${SEEDBOX_INSTALL_TREE:-1}"
   case "${install_enabled,,}" in
     0 | false | no | off)
@@ -735,6 +752,8 @@ stage_release_tree() {
   }
   parent="$(dirname -- "${dest}")"
   install -d -m 0755 -- "${parent}" || return $?
+  exec {lock_fd}<"${parent}" || return $?
+  flock -x "${lock_fd}" || return $?
 
   tmp="$(mktemp -d "${dest}.tmp.XXXXXX")" || return $?
   if ! copy_minimal_runtime_tree "${src_dir}" "${tmp}"; then
@@ -1546,4 +1565,6 @@ main() {
   fi
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

@@ -1,4 +1,4 @@
-# Dedicated-Seedbox V2.1.4
+# Dedicated-Seedbox V2.1.5
 
 [简体中文](README.zh-CN.md) · [Advanced reference](docs/reference.md)
 
@@ -93,9 +93,23 @@ Open `http://SERVER_IP:8112` for WebUI access and restrict the port to trusted s
 
 ## Upgrade and uninstall
 
-Back up important configuration before upgrading. Normal qBittorrent upgrades preserve existing settings and compatible credentials, and retain a config snapshot for recovery.
+### Update seedboxctl
+
+For a dedicated install, run `sudo seedboxctl update`. On a rootless account, run `~/.local/bin/seedboxctl update` without sudo.
+
+Available for managed runtimes from V2.1.5 onward. The command updates seedboxctl itself; use the component `upgrade` commands for applications. See [runtime updates](docs/reference.md#update-seedboxctl) for details.
+
+### Restart qBittorrent
+
+```bash
+sudo seedboxctl qbittorrent restart --user jerry048
+```
+
+For a rootless install, run `~/.local/bin/seedboxctl qbittorrent restart` as the installing user. See the [CLI overview](docs/reference.md#cli-overview) for the other components that support `restart`.
 
 ### Upgrade qBittorrent
+
+Back up important configuration before upgrading. Normal qBittorrent upgrades preserve existing settings and compatible credentials, and retain a config snapshot for recovery.
 
 For a static install:
 
